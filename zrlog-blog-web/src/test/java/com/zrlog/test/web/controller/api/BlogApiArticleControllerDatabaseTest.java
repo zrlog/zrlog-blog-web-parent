@@ -110,6 +110,108 @@ public class BlogApiArticleControllerDatabaseTest {
     }
 
     @Test
+    public void linksFollowLivePublicContentAndRespectSitePaths() throws Exception {
+        try (var database = InMemoryBlogDatabase.open()) {
+            seedArticles(database);
+            database.insertArticle(
+                    4,
+                    "draft",
+                    "Draft",
+                    "<a href='hello-world'>source</a>",
+                    "java",
+                    "2026-06-04 00:00:00",
+                    true,
+                    false);
+            database.insertArticle(
+                    5,
+                    "private",
+                    "Secret",
+                    "<a href='hello-world'>source</a>",
+                    "java",
+                    "2026-06-05 00:00:00",
+                    false,
+                    true);
+            database.insertArticle(
+                    6,
+                    "incoming",
+                    "Backlink",
+                    "<a href='https://blog.example.com/blog/hello-world.html?v=1#x'>source</a>",
+                    "java",
+                    "2026-06-06 00:00:00",
+                    false,
+                    false);
+            database.update(
+                    "update log set content=? where logId=2",
+                    "<a href='/blog/1'>id</a><a href='previous-post'>alias</a><a href='2'>self</a>"
+                            + "<a href='draft'>draft</a><a href='private'>private</a>"
+                            + "<a href='https://other.example/blog/java-post'>other</a>"
+                            + "<code><a href='java-post'>example</a></code><a href='/java-post'>outside</a>");
+            database.update(
+                    "update log set content=? where logId=3",
+                    "<pre><a href='hello-world'>example</a></pre><a href='//elsewhere.example/blog/2'>external</a>");
+            var controller = database.component(BlogComponent.class).articleApi();
+            setControllerRequest(controller, request(Map.of("id", "hello-world")));
+            var graph = controller.links().getData();
+            assertEquals(1, graph.outgoing.size());
+            assertEquals("/blog/previous-post", graph.outgoing.get(0).url);
+            assertEquals(1, graph.backlinks.size());
+            assertEquals(6, graph.backlinks.get(0).logId);
+            assertEquals(1, graph.related.size());
+            assertEquals(3, graph.related.get(0).logId);
+
+            database.update(
+                    "update log set title='New title',alias='renamed',version=version+1 where logId=1");
+            database.putWebsite("generator_html_status", true);
+            database.cacheService().refreshInitData();
+            var changed = controller.links().getData();
+            assertEquals("New title", changed.outgoing.get(0).title);
+            assertEquals("/blog/renamed.html", changed.outgoing.get(0).url);
+            database.update("update log set privacy=true where logId=6");
+            database.update("delete from log where logId=1");
+            assertEquals(List.of(), controller.links().getData().outgoing);
+            assertEquals(List.of(), controller.links().getData().backlinks);
+            for (String id : List.of("private", "draft", "6", "1", "")) {
+                setControllerRequest(controller, request(Map.of("id", id)));
+                assertEquals(null, controller.links().getData());
+            }
+        }
+    }
+
+    @Test
+    public void linksCrossPageBoundariesAndRefreshPublishedRevisions() throws Exception {
+        try (var database = InMemoryBlogDatabase.open()) {
+            seedArticles(database);
+            for (int i = 4; i <= 520; i++) {
+                database.insertArticle(
+                        i,
+                        "post-" + i,
+                        "Post " + i,
+                        "body",
+                        "JAVA",
+                        "2026-06-04 00:00:00",
+                        false,
+                        false);
+            }
+            database.update("update log set content=? where logId=1", "<a href='2'>target</a>");
+            var controller = database.component(BlogComponent.class).articleApi();
+            setControllerRequest(controller, request(Map.of("id", "2")));
+            var first = controller.links().getData();
+            assertEquals(20, first.related.size());
+            assertEquals(520, first.related.get(0).logId);
+            assertEquals(1, first.backlinks.get(0).logId);
+            database.update("update log set content='removed',version=version+1 where logId=1");
+            database.update(
+                    "update log set content=?,version=version+1 where logId=519",
+                    "<a href='hello-world'>updated</a>");
+            database.update("update log set rubbish=true where logId=520");
+            var second = controller.links().getData();
+            assertEquals(1, second.backlinks.size());
+            assertEquals(519, second.backlinks.get(0).logId);
+            assertEquals(518, second.related.get(0).logId);
+        }
+    }
+
+    @Test
     public void shouldServeArticleApisThroughRealDatabase() throws Exception {
         try (InMemoryBlogDatabase database = InMemoryBlogDatabase.open()) {
             seedArticles(database);

@@ -6,6 +6,7 @@ import com.hibegin.http.annotation.RequestMethod;
 import com.hibegin.http.annotation.ResponseBody;
 import com.hibegin.http.server.web.Controller;
 import com.zrlog.blog.business.rest.response.ApiStandardResponse;
+import com.zrlog.blog.business.rest.response.ArticleLinks;
 import com.zrlog.blog.business.service.ArticleService;
 import com.zrlog.blog.business.service.ArticleService.ArticleListOrder;
 import com.zrlog.business.util.ControllerUtil;
@@ -28,6 +29,13 @@ public class BlogApiArticleController extends Controller {
             ArticleService articleService, jakarta.inject.Provider<CommentRepository> comments) {
         this.comments = comments;
         this.articleService = articleService;
+    }
+
+    @ResponseBody
+    @RequestMethod(method = HttpMethod.GET)
+    public ApiStandardResponse<ArticleLinks> links() throws SQLException {
+        return new ApiStandardResponse<>(
+                articleService.links(request.getParaToStr("id", ""), request));
     }
 
     @ResponseBody

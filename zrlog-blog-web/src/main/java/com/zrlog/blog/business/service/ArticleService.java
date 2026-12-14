@@ -7,6 +7,7 @@ import com.hibegin.common.util.ObjectHelpers;
 import com.hibegin.common.util.StringUtils;
 import com.hibegin.common.util.UrlEncodeUtils;
 import com.hibegin.http.server.api.HttpRequest;
+import com.zrlog.blog.business.rest.response.ArticleLinks;
 import com.zrlog.blog.web.util.OutlineUtil;
 import com.zrlog.blog.web.util.WebTools;
 import com.zrlog.business.plugin.StaticSitePlugin;
@@ -32,6 +33,7 @@ import java.util.*;
 public class ArticleService {
 
     private final CacheService cacheService;
+    private final PublicArticleLinks.TargetCache linkTargets = new PublicArticleLinks.TargetCache();
 
     private final jakarta.inject.Provider<LogRepository> articles;
 
@@ -194,6 +196,15 @@ public class ArticleService {
         return log;
     }
 
+    public ArticleLinks links(String id, HttpRequest request) throws SQLException {
+        var site = cacheService.getPublicWebSiteInfo();
+        String suffix =
+                StaticSitePlugin.getSuffix(
+                        request, Boolean.TRUE.equals(site.getGenerator_html_status()));
+        return new PublicArticleLinks(request, site.getHost(), suffix, linkTargets)
+                .read(articles.get(), id);
+    }
+
     public ArticleDetailDTO detail(Object idOrAlias, HttpRequest request) throws SQLException {
         ArticleDetailDTO log =
                 articles.get()
@@ -206,6 +217,11 @@ public class ArticleService {
         if (Objects.isNull(log)) {
             return null;
         }
+        return prepareDetail(log, idOrAlias, request);
+    }
+
+    public ArticleDetailDTO prepareDetail(
+            ArticleDetailDTO log, Object idOrAlias, HttpRequest request) {
         if (log.getNextLog() == null) {
             ArticleDetailDTO.NextLogDTO nextLogDTO = new ArticleDetailDTO.NextLogDTO();
             nextLogDTO.setAlias(idOrAlias + "");

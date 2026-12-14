@@ -1,6 +1,7 @@
 package com.zrlog.blog.web;
 
 import com.hibegin.http.server.ApplicationContext;
+import com.hibegin.http.server.api.HttpRequest;
 import com.hibegin.http.server.api.Interceptor;
 import com.zrlog.blog.business.service.ArticleService;
 import com.zrlog.blog.web.config.BlogRouters;
@@ -17,6 +18,7 @@ import com.zrlog.blog.web.interceptor.BlogPluginInterceptor;
 import com.zrlog.blog.web.interceptor.BlogStaticResourceInterceptor;
 import com.zrlog.blog.web.plugin.BlogPageStaticSitePlugin;
 import com.zrlog.blog.web.plugin.TemplateDownloadPlugin;
+import com.zrlog.blog.web.template.TemplateRenderUtils;
 import com.zrlog.blog.web.template.ZrLogTemplateRender;
 import com.zrlog.blog.web.util.BlogNativeImageUtils;
 import com.zrlog.business.di.ServiceComponent;
@@ -25,13 +27,16 @@ import com.zrlog.business.plugin.PluginCorePlugin;
 import com.zrlog.business.plugin.StaticSiteRenderer;
 import com.zrlog.common.CacheService;
 import com.zrlog.common.ZrLogConfig;
+import com.zrlog.data.ArticlePreviewRenderer;
 import com.zrlog.data.di.DataComponent;
+import com.zrlog.data.dto.ArticleDetailDTO;
 import com.zrlog.plugin.Plugins;
 import com.zrlog.web.WebSetup;
 import com.zrlog.web.WebSiteInfoProvider;
 import java.util.List;
 
-public class BlogWebSetup implements WebSetup {
+public class BlogWebSetup
+        implements WebSetup, ArticlePreviewRenderer, com.zrlog.data.ThemePreviewRenderer {
 
     private final ZrLogConfig zrLogConfig;
     private final String contextPath;
@@ -72,9 +77,8 @@ public class BlogWebSetup implements WebSetup {
                         BlogStaticResourceInterceptor.class,
                         r ->
                                 new BlogStaticResourceInterceptor(
-                                        () ->
-                                                zrLogConfig.getPlugin(
-                                                        BlogPageStaticSitePlugin.class)))
+                                        () -> zrLogConfig.getPlugin(BlogPageStaticSitePlugin.class),
+                                        () -> r.get(CacheService.class).ensurePublicVisibility()))
                 .interceptor(
                         BlogPluginInterceptor.class,
                         r ->
@@ -140,6 +144,30 @@ public class BlogWebSetup implements WebSetup {
     }
 
     @Override
+    public String renderPreview(HttpRequest request, ArticleDetailDTO snapshot) throws Exception {
+        var services = zrLogConfig.getServerConfig().getBindings().build();
+        services.get(ArticleService.class).prepareDetail(snapshot, snapshot.getAlias(), request);
+        return ZrLogTemplateRender.preview(
+                TemplateRenderUtils.previewInfo(
+                        request, services.get(CacheService.class), snapshot));
+    }
+
+    @Override
+    public String renderHome(
+            HttpRequest request, String template, java.util.Map<String, Object> settings)
+            throws Exception {
+        var services = zrLogConfig.getServerConfig().getBindings().build();
+        var cache = services.get(CacheService.class);
+        var first =
+                new com.hibegin.common.dao.dto.PageRequestImpl(
+                        1L, cache.getPublicWebSiteInfo().getRows());
+        var data = services.get(DataComponent.class).log().visitorFindHome(first);
+        ArticleController.preparePage(request, cache, "all-", data, first);
+        return ZrLogTemplateRender.preview(
+                TemplateRenderUtils.homePreviewInfo(request, cache, template, data, settings));
+    }
+
+    @Override
     public Plugins getPlugins() {
         Plugins plugins = new Plugins();
         plugins.add(
@@ -173,7 +201,14 @@ public class BlogWebSetup implements WebSetup {
                                             .build()
                                             .get(DataComponent.class)
                                             .website()
-                                            .faviconBase64DTO()));
+                                            .faviconBase64DTO(),
+                            () ->
+                                    zrLogConfig
+                                            .getServerConfig()
+                                            .getBindings()
+                                            .build()
+                                            .get(CacheService.class)
+                                            .ensurePublicVisibility()));
         }
         plugins.add(
                 zrLogConfig
