@@ -27,11 +27,9 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - name: Run tests and generate coverage
-        run: ./mvnw -U -q org.jacoco:jacoco-maven-plugin:0.8.12:prepare-agent test org.jacoco:jacoco-maven-plugin:0.8.12:report
-
-      - name: Build release Javadocs and verify packages
-        run: ./mvnw -B -ntp -DskipTests verify javadoc:jar
+      - name: Run tests, verify coverage and packages, and build Javadocs
+        # The parent POM binds JaCoCo agent setup, reporting and checks to the Maven lifecycle.
+        run: ./mvnw -B -ntp -U verify javadoc:jar
 
       - name: Verify the release bundle without publishing
         run: python3 scripts/check-release-bundle.py
