@@ -63,13 +63,22 @@ public class ZrLogTemplateRender implements TemplateRender {
         this.request = request;
         this.pageInfo =
                 TemplateRenderUtils.fullTemplateInfo(request, cacheService, templateDownload);
-        loadClasspathTemplateI18n(pageInfo);
-        this.zrLogTemplate = setupTemplate();
+        this.zrLogTemplate = setupTemplate(pageInfo);
     }
 
-    private static void loadClasspathTemplateI18n(BasePageInfo pageInfo) throws Exception {
-        TemplateVO templateVO = TemplateInfoHelper.loadTemplateVO(pageInfo.getTemplate());
-        if (Objects.isNull(templateVO) || !templateVO.isClasspathTemplate()) {
+    // Render only the template. No plugin dispatch, traffic counters or static page writer.
+    public static String preview(BasePageInfo page) throws Exception {
+        return setupTemplate(page)
+                .render(
+                        page instanceof com.zrlog.blog.web.template.vo.ArticleListPageVO
+                                ? "index"
+                                : "detail",
+                        page);
+    }
+
+    private static void loadClasspathTemplateI18n(BasePageInfo pageInfo, TemplateVO templateVO)
+            throws Exception {
+        if (!templateVO.isClasspathTemplate()) {
             return;
         }
         String resourcePath =
@@ -86,7 +95,8 @@ public class ZrLogTemplateRender implements TemplateRender {
                 return;
             }
             for (Map.Entry<Object, Object> entry : properties.entrySet()) {
-                resources.put(entry.getKey().toString(), entry.getValue());
+                String key = entry.getKey().toString();
+                if (!resources.containsKey(key)) resources.put(key, entry.getValue());
             }
         }
     }
@@ -103,12 +113,27 @@ public class ZrLogTemplateRender implements TemplateRender {
         return targetUri.endsWith(".html");
     }
 
-    private ZrLogTemplate setupTemplate() throws Exception {
-
+    private static ZrLogTemplate setupTemplate(BasePageInfo pageInfo) throws Exception {
         TemplateVO templateVO = TemplateInfoHelper.loadTemplateVO(pageInfo.getTemplate());
         if (Objects.isNull(templateVO)) {
             throw new RuntimeException("missing template -> " + pageInfo.getTemplate());
         }
+        var resources = pageInfo.get_res();
+        if (resources != null
+                && templateVO.getTemplateType() == TemplateType.STANDARD
+                && templateVO.getConfig() != null) {
+            templateVO
+                    .getConfig()
+                    .forEach(
+                            (key, field) -> {
+                                if (field != null
+                                        && field.getValue() != null
+                                        && !resources.containsKey(key)) {
+                                    resources.put(key, field.getValue());
+                                }
+                            });
+        }
+        loadClasspathTemplateI18n(pageInfo, templateVO);
         ZrLogTemplate template;
         if (templateVO.getTemplateType() == TemplateType.NODE_JS) {
             template = new HexoTemplate(templateVO);
@@ -182,7 +207,8 @@ public class ZrLogTemplateRender implements TemplateRender {
                             + (System.currentTimeMillis() - start)
                             + "ms");
         }
-        if (isNotFound()
+        if (pluginTagHande.hasFailedPlugin()
+                || isNotFound()
                 || !catGeneratorHtml(
                         request,
                         Boolean.TRUE.equals(pageInfo.getWebs().getGenerator_html_status()))) {

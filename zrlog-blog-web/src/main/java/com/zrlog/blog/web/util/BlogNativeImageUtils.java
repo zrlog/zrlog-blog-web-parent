@@ -7,7 +7,7 @@ import com.hibegin.http.server.ApplicationContext;
 import com.hibegin.http.server.util.FreeMarkerUtil;
 import com.hibegin.http.server.util.HttpRequestBuilder;
 import com.hibegin.http.server.util.NativeImageUtils;
-import com.zrlog.blog.freemarker.template.FreemarkerZrLogTemplate;
+import com.zrlog.blog.business.rest.response.ArticleLinks;
 import com.zrlog.blog.polyglot.util.PolyglotNativeImageUtils;
 import com.zrlog.blog.web.BlogWebSetup;
 import com.zrlog.blog.web.template.PagerVO;
@@ -40,7 +40,7 @@ public class BlogNativeImageUtils {
                 BundledThemes.getInstance().providers()) {
             if (!"freemarker".equals(provider.engine())) continue;
             try {
-                new FreemarkerZrLogTemplate().initClassTemplate(provider.path());
+                FreeMarkerUtil.initClassTemplate(provider.path());
             } catch (Exception e) {
                 throw new IllegalStateException(
                         "Unable to initialize bundled theme " + provider.id(), e);
@@ -73,6 +73,8 @@ public class BlogNativeImageUtils {
                 NotFindPageVO.class,
                 BasePageInfo.class,
                 ArticleBasicDTO.class,
+                ArticleLinks.class,
+                ArticleLinks.Link.class,
                 ArticleDetailDTO.class,
                 ArticleDetailDTO.LastLogDTO.class,
                 ArticleDetailDTO.NextLogDTO.class,

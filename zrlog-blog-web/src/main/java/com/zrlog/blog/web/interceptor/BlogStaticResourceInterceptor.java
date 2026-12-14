@@ -22,9 +22,17 @@ import java.util.function.Supplier;
 public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
 
     private final Supplier<BlogPageStaticSitePlugin> staticSite;
+    private final Supplier<String> visibility;
 
     public BlogStaticResourceInterceptor(Supplier<BlogPageStaticSitePlugin> staticSite) {
         this.staticSite = Objects.requireNonNull(staticSite);
+        this.visibility = null;
+    }
+
+    public BlogStaticResourceInterceptor(
+            Supplier<BlogPageStaticSitePlugin> staticSite, Supplier<String> visibility) {
+        this.staticSite = Objects.requireNonNull(staticSite);
+        this.visibility = Objects.requireNonNull(visibility);
     }
 
     @Override
@@ -55,8 +63,21 @@ public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
                 throw new UnknownException(ex);
             }
         }
+        if (request.getUri().startsWith("/api/admin/")) return true;
         BlogPageStaticSitePlugin staticSitePlugin = staticSite.get();
-        if (Objects.nonNull(staticSitePlugin)) {
+        boolean readable;
+        try {
+            if (visibility == null) {
+                readable = staticSitePlugin != null && staticSitePlugin.canServeCache();
+            } else {
+                String revision = visibility.get();
+                readable = staticSitePlugin != null && staticSitePlugin.canServeCache(revision);
+            }
+        } catch (RuntimeException unavailable) {
+            response.renderCode(503);
+            return false;
+        }
+        if (readable) {
             File cacheFile = staticSitePlugin.loadCacheFile(request);
             if (cacheFile.isFile() && cacheFile.exists()) {
                 response.writeFile(cacheFile);
@@ -78,7 +99,7 @@ public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
         if (request.getUri().equals("/error/404.html")) {
             return false;
         }
-        if (request.getUri().startsWith("/admin")) {
+        if (request.getUri().equals("/admin") || request.getUri().startsWith("/admin/")) {
             return false;
         }
         return !BaseStaticSitePlugin.isStaticPluginRequest(request);

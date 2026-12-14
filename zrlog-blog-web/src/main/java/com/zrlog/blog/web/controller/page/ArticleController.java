@@ -84,9 +84,18 @@ public class ArticleController extends Controller {
     /** add page info for template more easy */
     private void setPageDataInfo(
             String currentUri, PageData<ArticleBasicDTO> data, PageRequest pageRequest) {
+        preparePage(request, cacheService, currentUri, data, pageRequest);
+    }
+
+    public static void preparePage(
+            com.hibegin.http.server.api.HttpRequest request,
+            CacheService cacheService,
+            String currentUri,
+            PageData<ArticleBasicDTO> data,
+            PageRequest pageRequest) {
         data.getRows().forEach(e -> ArticleService.handlerArticle(e, request, cacheService));
-        getRequest().getAttr().put("yurl", Constants.getArticleUri() + currentUri);
-        getRequest().getAttr().put("data", data);
+        request.getAttr().put("yurl", Constants.getArticleUri() + currentUri);
+        request.getAttr().put("data", data);
         long totalPage =
                 BigDecimal.valueOf(Math.ceil(data.getTotalElements() * 1.0 / pageRequest.getSize()))
                         .longValue();
@@ -117,7 +126,7 @@ public class ArticleController extends Controller {
                                 request,
                                 Constants.getArticleUri() + pager.getPageEndUrl() + suffix));
                 // pager
-                getRequest().getAttr().put("pager", pager);
+                request.getAttr().put("pager", pager);
             }
         }
     }

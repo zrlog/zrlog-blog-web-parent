@@ -79,7 +79,6 @@ public class BlogApiDocumentationContractTest {
         assertFalse(paths.isEmpty());
 
         Set<String> operationIds = new HashSet<>();
-        int operationCount = 0;
         for (Map.Entry<String, Object> pathEntry : paths.entrySet()) {
             Map<String, Object> pathItem = (Map<String, Object>) pathEntry.getValue();
             for (Map.Entry<String, Object> methodEntry : pathItem.entrySet()) {
@@ -87,13 +86,20 @@ public class BlogApiDocumentationContractTest {
                 if (httpMethod == null) {
                     continue;
                 }
-                operationCount++;
                 Map<String, Object> operation = (Map<String, Object>) methodEntry.getValue();
                 String operationId = String.valueOf(operation.get("operationId"));
                 assertTrue("Duplicate operationId " + operationId, operationIds.add(operationId));
                 assertControllerMethod(operation, httpMethod);
             }
         }
-        assertEquals(5, operationCount);
+        assertEquals(
+                Set.of(
+                        "listPublicArticles",
+                        "getPublicArticle",
+                        "getPublicArticleLinks",
+                        "listPublicArticleComments",
+                        "getBlogBootstrapData",
+                        "getBlogResource"),
+                operationIds);
     }
 }

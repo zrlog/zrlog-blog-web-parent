@@ -189,6 +189,8 @@ public class BlogInterceptorRoutingTest {
                                         com.zrlog.blog.web.plugin.BlogPageStaticSitePlugin.class));
 
         assertFalse(interceptor.isHandleAble(request("/admin/login")));
+        assertFalse(interceptor.isHandleAble(request("/admin")));
+        assertTrue(interceptor.isHandleAble(request("/admin-version.txt")));
         assertFalse(interceptor.isHandleAble(request("/error/404.html")));
         assertFalse(
                 interceptor.isHandleAble(
@@ -277,10 +279,56 @@ public class BlogInterceptorRoutingTest {
     }
 
     @Test
+    public void invalidatedStaticPagesMustFallThroughEvenWhenTheFileStillExists() throws Exception {
+        File cacheFile = temporaryFolder.newFile("withdrawn.html");
+        Files.writeString(cacheFile.toPath(), "<html>withdrawn</html>");
+        BlogPageStaticSitePlugin plugin = mock(BlogPageStaticSitePlugin.class);
+        when(plugin.canServeCache()).thenReturn(false);
+        when(plugin.loadCacheFile(any())).thenReturn(cacheFile);
+        withStaticSiteConfig(
+                plugin,
+                () ->
+                        assertTrue(
+                                new BlogStaticResourceInterceptor(() -> plugin)
+                                        .doInterceptor(
+                                                request("/withdrawn.html"),
+                                                new CapturedResponse().response())));
+    }
+
+    @Test
+    public void databaseOutageDoesNotReturnUnverifiedContent() {
+        var plugin = mock(BlogPageStaticSitePlugin.class);
+        var interceptor =
+                new BlogStaticResourceInterceptor(
+                        () -> plugin,
+                        () -> {
+                            throw new IllegalStateException("database unavailable");
+                        });
+        for (String uri : new String[] {"/cached.html", "/api/cache", "/"}) {
+            var captured = new CapturedResponse();
+            assertFalse(interceptor.doInterceptor(request(uri), captured.response()));
+            assertEquals(Integer.valueOf(503), captured.code);
+            assertNull(captured.writtenFile);
+        }
+    }
+
+    @Test
+    public void earlierStaticRenderFallsThroughOnASecondInstance() {
+        var plugin = mock(BlogPageStaticSitePlugin.class);
+        when(plugin.canServeCache("before")).thenReturn(true);
+        var interceptor = new BlogStaticResourceInterceptor(() -> plugin, () -> "after");
+        assertTrue(
+                interceptor.doInterceptor(
+                        request("/cached.html"), new CapturedResponse().response()));
+        org.mockito.Mockito.verify(plugin).canServeCache("after");
+    }
+
+    @Test
     public void shouldRenderStaticSiteCacheFileAndStopInterceptorChain() throws Exception {
         File cacheFile = temporaryFolder.newFile("hello-world.html");
         Files.writeString(cacheFile.toPath(), "<html>Hello</html>");
         BlogPageStaticSitePlugin staticSitePlugin = mock(BlogPageStaticSitePlugin.class);
+        when(staticSitePlugin.canServeCache()).thenReturn(true);
         when(staticSitePlugin.loadCacheFile(any())).thenReturn(cacheFile);
         CapturedResponse capturedResponse = new CapturedResponse();
 
