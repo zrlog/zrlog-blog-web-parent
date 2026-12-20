@@ -4,6 +4,7 @@ import com.hibegin.http.HttpMethod;
 import com.hibegin.http.server.api.HttpRequest;
 import com.hibegin.http.server.api.HttpRequestListener;
 import com.hibegin.http.server.api.HttpResponse;
+import com.zrlog.blog.web.interceptor.BlogStaticResourceInterceptor;
 import com.zrlog.blog.web.util.WebTools;
 import com.zrlog.business.plugin.ArticleStatisticsPlugin;
 import com.zrlog.business.plugin.RequestInfo;
@@ -41,7 +42,9 @@ public class ZrLogRequestRecordListener implements HttpRequestListener {
         if (actionKey.contains(".") && !actionKey.endsWith(".html")) {
             return false;
         }
-        return Objects.nonNull(request.getAttr().get("log"));
+        return Objects.nonNull(request.getAttr().get("log"))
+                || Boolean.TRUE.equals(
+                        request.getAttr().get(BlogStaticResourceInterceptor.CACHED_ARTICLE));
     }
 
     @Override
@@ -55,7 +58,9 @@ public class ZrLogRequestRecordListener implements HttpRequestListener {
             requestInfo.setRequestTime(request.getCreateTime());
             requestInfo.setRequestUri(request.getUri());
             ArticleDetailDTO log = (ArticleDetailDTO) request.getAttr().get("log");
-            requestInfo.setArticleId(log.getLogId());
+            if (log != null) {
+                requestInfo.setArticleId(log.getLogId());
+            }
             requestInfo.setUsedTime(used);
             ArticleStatisticsPlugin plugin = statistics.get();
             if (Objects.nonNull(plugin)) {
