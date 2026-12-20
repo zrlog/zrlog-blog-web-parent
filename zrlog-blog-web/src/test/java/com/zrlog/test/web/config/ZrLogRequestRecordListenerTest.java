@@ -5,9 +5,14 @@ import static org.junit.Assert.*;
 import com.hibegin.http.HttpMethod;
 import com.hibegin.http.server.api.HttpRequest;
 import com.zrlog.blog.web.config.ZrLogRequestRecordListener;
+import com.zrlog.blog.web.interceptor.BlogStaticResourceInterceptor;
+import com.zrlog.blog.web.plugin.ArticleStatisticsPluginImpl;
+import com.zrlog.blog.web.plugin.ArticleStatisticsRunnable;
 import com.zrlog.business.plugin.ArticleStatisticsPlugin;
 import com.zrlog.business.plugin.RequestInfo;
 import com.zrlog.data.dto.ArticleDetailDTO;
+import com.zrlog.data.repository.LogRepository;
+import com.zrlog.test.support.InMemoryBlogDatabase;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
@@ -55,6 +60,52 @@ public class ZrLogRequestRecordListenerTest {
                             }
                             return null;
                         });
+    }
+
+    @Test
+    public void shouldCountRenderedAndCachedArticlesByAliasOrId() throws Exception {
+        try (InMemoryBlogDatabase database = InMemoryBlogDatabase.open()) {
+            database.insertArticle(
+                    1,
+                    "hello-world",
+                    "Hello World",
+                    "Hello content",
+                    "zrlog",
+                    "2026-06-01 10:00:00",
+                    false,
+                    false);
+            LogRepository articles = new LogRepository(database.dataSource());
+            ArticleStatisticsRunnable runnable =
+                    new ArticleStatisticsRunnable(() -> "", () -> articles);
+            ArticleStatisticsPluginImpl plugin = new ArticleStatisticsPluginImpl(runnable);
+            ZrLogRequestRecordListener listener =
+                    new ZrLogRequestRecordListener(() -> true, () -> plugin);
+            ArticleDetailDTO article = new ArticleDetailDTO();
+            article.setLogId(1L);
+            listener.onHandled(
+                    request(
+                            HttpMethod.GET,
+                            "/hello-world.html",
+                            Map.of("log", article),
+                            Map.of("User-Agent", "Mozilla/5.0"),
+                            System.currentTimeMillis()),
+                    null);
+            runnable.run();
+            assertEquals(Integer.valueOf(11), articles.loadById(1L).getClick());
+            for (String uri : new String[] {"/hello-world.html", "/1.html", "/missing.html"}) {
+                listener.onHandled(
+                        request(
+                                HttpMethod.GET,
+                                uri,
+                                Map.of(BlogStaticResourceInterceptor.CACHED_ARTICLE, true),
+                                Map.of("User-Agent", "Mozilla/5.0"),
+                                System.currentTimeMillis()),
+                        null);
+            }
+            runnable.run();
+            runnable.run();
+            assertEquals(Integer.valueOf(13), articles.loadById(1L).getClick());
+        }
     }
 
     @Test

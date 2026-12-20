@@ -66,11 +66,13 @@ public class BlogInterceptorRoutingTest {
             ServerConfig serverConfig,
             RequestConfig requestConfig,
             HttpMethod httpMethod) {
+        var attrs = new java.util.HashMap<String, Object>();
         return (HttpRequest)
                 Proxy.newProxyInstance(
                         BlogInterceptorRoutingTest.class.getClassLoader(),
                         new Class[] {HttpRequest.class},
                         (proxy, method, args) -> {
+                            if ("getAttr".equals(method.getName())) return attrs;
                             if ("getUri".equals(method.getName())) {
                                 return uri;
                             }
@@ -332,6 +334,7 @@ public class BlogInterceptorRoutingTest {
         when(staticSitePlugin.loadCacheFile(any())).thenReturn(cacheFile);
         CapturedResponse capturedResponse = new CapturedResponse();
 
+        HttpRequest cached = request("/hello-world.html", "Mozilla/5.0", pageServerConfig());
         withStaticSiteConfig(
                 staticSitePlugin,
                 () -> {
@@ -342,13 +345,30 @@ public class BlogInterceptorRoutingTest {
                                                             com.zrlog.blog.web.plugin
                                                                     .BlogPageStaticSitePlugin
                                                                     .class))
-                                    .doInterceptor(
-                                            request("/hello-world.html"),
-                                            capturedResponse.response());
+                                    .doInterceptor(cached, capturedResponse.response());
 
                     assertFalse(continueChain);
                     assertEquals(cacheFile, capturedResponse.writtenFile);
+                    assertEquals(
+                            true,
+                            cached.getAttr().get(BlogStaticResourceInterceptor.CACHED_ARTICLE));
                 });
+    }
+
+    @Test
+    public void shouldExcludeCachedListPagesFromArticleStatistics() throws Exception {
+        File cacheFile = temporaryFolder.newFile("list.html");
+        BlogPageStaticSitePlugin plugin = mock(BlogPageStaticSitePlugin.class);
+        when(plugin.canServeCache()).thenReturn(true);
+        when(plugin.loadCacheFile(any())).thenReturn(cacheFile);
+        BlogStaticResourceInterceptor interceptor = new BlogStaticResourceInterceptor(() -> plugin);
+        ServerConfig server = pageServerConfig();
+        for (String uri :
+                new String[] {"/index.html", "/all-2.html", "/sort/java.html", "/tag/blog.html"}) {
+            HttpRequest page = request(uri, "Mozilla/5.0", server);
+            assertFalse(interceptor.doInterceptor(page, new CapturedResponse().response()));
+            assertNull(page.getAttr().get(BlogStaticResourceInterceptor.CACHED_ARTICLE));
+        }
     }
 
     @Test

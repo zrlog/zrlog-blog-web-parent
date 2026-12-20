@@ -9,6 +9,7 @@ import com.zrlog.data.repository.LogRepository;
 import com.zrlog.plugin.BaseStaticSitePlugin;
 import com.zrlog.util.UserAgentUtils;
 import jakarta.inject.Inject;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -50,7 +51,14 @@ public class ArticleStatisticsRunnable extends BaseLockObject implements Runnabl
                     if (UserAgentUtils.parse(requestInfo.getUserAgent()).isCrawler()) {
                         continue;
                     }
-                    articles.get().incrementClick(requestInfo.getArticleId());
+                    LogRepository repository = articles.get();
+                    Long id = requestInfo.getArticleId();
+                    if (id == null) {
+                        id = cachedArticleId(repository, requestInfo.getRequestUri());
+                    }
+                    if (id != null) {
+                        repository.incrementClick(id);
+                    }
                     requestInfo.setDeal(true);
                 }
                 if (System.currentTimeMillis() - requestInfo.getRequestTime() > REMOVE_TIME) {
@@ -63,6 +71,33 @@ public class ArticleStatisticsRunnable extends BaseLockObject implements Runnabl
         } finally {
             lock.unlock();
         }
+    }
+
+    // 缓存命中时没有文章 DTO，沿用旧版的 URI 解析方式，在统计任务中按 ID 或别名查找公开文章。
+    private static Long cachedArticleId(LogRepository repository, String uri) throws SQLException {
+        if (uri == null
+                || !uri.startsWith("/")
+                || !uri.endsWith(".html")
+                || uri.length() <= "/.html".length()) {
+            return null;
+        }
+        String key = uri.substring(1, uri.length() - ".html".length());
+        String sql = "select logId from log where rubbish=? and privacy=? and ";
+        Number id = null;
+        if (key.matches("[1-9][0-9]*")) {
+            try {
+                id =
+                        (Number)
+                                repository.queryFirstObj(
+                                        sql + "logId=?", false, false, Long.parseLong(key));
+            } catch (NumberFormatException ignored) {
+                // 超出 Long 范围的纯数字仍可能是别名。
+            }
+        }
+        if (id == null) {
+            id = (Number) repository.queryFirstObj(sql + "alias=?", false, false, key);
+        }
+        return id == null ? null : id.longValue();
     }
 
     private boolean isDisabled() {

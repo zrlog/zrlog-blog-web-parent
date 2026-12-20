@@ -21,6 +21,9 @@ import java.util.function.Supplier;
 /** 静态文件读取优先级 1. /static 2. classpath:/ 3. /cache */
 public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
 
+    public static final String CACHED_ARTICLE =
+            BlogStaticResourceInterceptor.class.getName() + ".cachedArticle";
+
     private final Supplier<BlogPageStaticSitePlugin> staticSite;
     private final Supplier<String> visibility;
 
@@ -80,11 +83,27 @@ public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
         if (readable) {
             File cacheFile = staticSitePlugin.loadCacheFile(request);
             if (cacheFile.isFile() && cacheFile.exists()) {
+                if (isArticlePath(request)) {
+                    request.getAttr().put(CACHED_ARTICLE, true);
+                }
                 response.writeFile(cacheFile);
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean isArticlePath(HttpRequest request) {
+        String uri = request.getUri();
+        if (!uri.endsWith(".html")
+                || uri.length() <= "/.html".length()
+                || uri.indexOf('/', 1) >= 0
+                || uri.startsWith("/all-")) {
+            return false;
+        }
+        var routes = request.getServerConfig().getRouter().getRouterMap();
+        return !routes.containsKey(uri)
+                && !routes.containsKey(uri.substring(0, uri.length() - ".html".length()));
     }
 
     /**
