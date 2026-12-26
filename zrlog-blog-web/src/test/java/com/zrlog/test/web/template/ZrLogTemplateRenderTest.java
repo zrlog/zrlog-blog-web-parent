@@ -8,6 +8,7 @@ import com.hibegin.common.dao.DataSourceWrapper;
 import com.hibegin.common.dao.dto.PageData;
 import com.hibegin.http.HttpMethod;
 import com.hibegin.http.HttpVersion;
+import com.hibegin.http.server.ApplicationContext;
 import com.hibegin.http.server.api.HttpRequest;
 import com.hibegin.http.server.api.HttpResponse;
 import com.hibegin.http.server.config.RequestConfig;
@@ -15,7 +16,10 @@ import com.hibegin.http.server.config.ServerConfig;
 import com.hibegin.http.server.web.Controller;
 import com.hibegin.http.server.web.cookie.Cookie;
 import com.zrlog.blog.web.interceptor.BlogPageInterceptor;
+import com.zrlog.blog.web.interceptor.BlogStaticResourceInterceptor;
+import com.zrlog.blog.web.plugin.BlogPageStaticSitePlugin;
 import com.zrlog.business.plugin.StaticSitePlugin;
+import com.zrlog.business.plugin.StaticSiteRenderer;
 import com.zrlog.business.plugin.type.StaticSiteType;
 import com.zrlog.common.CacheService;
 import com.zrlog.common.Constants;
@@ -26,6 +30,7 @@ import com.zrlog.common.cache.dto.TagDTO;
 import com.zrlog.common.cache.dto.TypeDTO;
 import com.zrlog.common.cache.dto.UserBasicDTO;
 import com.zrlog.common.cache.vo.BaseDataInitVO;
+import com.zrlog.common.vo.AdminFullTokenVO;
 import com.zrlog.common.vo.PublicWebSiteInfo;
 import com.zrlog.data.dto.ArticleBasicDTO;
 import com.zrlog.plugin.BaseStaticSitePlugin;
@@ -92,6 +97,15 @@ public class ZrLogTemplateRenderTest {
 
     private static HttpRequest templateRequest(
             String uri, Cookie[] cookies, Map<String, Object> attrs, String acceptLanguage) {
+        return templateRequest(uri, cookies, attrs, acceptLanguage, "");
+    }
+
+    private static HttpRequest templateRequest(
+            String uri,
+            Cookie[] cookies,
+            Map<String, Object> attrs,
+            String acceptLanguage,
+            String query) {
         RequestConfig requestConfig = new RequestConfig();
         ServerConfig serverConfig = new ServerConfig();
         return (HttpRequest)
@@ -109,7 +123,7 @@ public class ZrLogTemplateRenderTest {
                                 return "https://blog.example.com" + uri;
                             }
                             if ("getQueryStr".equals(method.getName())) {
-                                return "";
+                                return query;
                             }
                             if ("getContextPath".equals(method.getName())) {
                                 return "";
@@ -326,6 +340,114 @@ public class ZrLogTemplateRenderTest {
                     assertNotNull(html);
                     assertTrue(html.contains("graalvm native image build"));
                     assertTrue(html.contains("<!--"));
+                });
+    }
+
+    private BlogPageStaticSitePlugin publicPageCache(CacheService cache) throws Exception {
+        // withConfig restores the caller's cache path after each test.
+        System.setProperty("sws.cache.path", temporaryFolder.newFolder("pages").getAbsolutePath());
+        return new BlogPageStaticSitePlugin(
+                new StaticSiteRenderer(
+                        new RequestConfig(),
+                        applicationConfig.getResponseConfig(),
+                        new ApplicationContext(new ServerConfig())),
+                cache::getPublicWebSiteInfo,
+                "",
+                () -> null);
+    }
+
+    private String renderIndex(
+            HttpRequest request,
+            CacheService cache,
+            TokenService tokens,
+            BlogPageStaticSitePlugin site)
+            throws Exception {
+        request.getAttr().put("data", previewPageData());
+        return new ZrLogTemplateRender(
+                        request,
+                        cache,
+                        tokens,
+                        null,
+                        null,
+                        site,
+                        applicationConfig.getResponseConfig())
+                .renderByTemplateName("index");
+    }
+
+    @Test
+    public void requestRenderedPagesJoinThePublicCacheAndRetireOnWithdrawal() throws Exception {
+        withConfig(
+                true,
+                cache -> {
+                    var site = publicPageCache(cache);
+                    try {
+                        var interceptor =
+                                new BlogStaticResourceInterceptor(
+                                        () -> site, cache::cachedPublicVisibility);
+                        for (String uri : new String[] {"/", "/all-2.html"}) {
+                            var request = templateRequest(uri);
+                            assertTrue(
+                                    interceptor.doInterceptor(request, mock(HttpResponse.class)));
+                            String html = renderIndex(request, cache, null, site);
+                            assertTrue(html.contains("Template Preview"));
+                            assertEquals(
+                                    html, Files.readString(site.loadCacheFile(request).toPath()));
+                            assertFalse(
+                                    interceptor.doInterceptor(
+                                            templateRequest(uri), mock(HttpResponse.class)));
+                        }
+                        site.invalidatePublicPages();
+                        for (String uri : new String[] {"/", "/all-2.html"}) {
+                            assertFalse(site.loadCacheFile(templateRequest(uri)).exists());
+                            assertTrue(
+                                    interceptor.doInterceptor(
+                                            templateRequest(uri), mock(HttpResponse.class)));
+                        }
+                    } finally {
+                        site.stop();
+                    }
+                });
+    }
+
+    @Test
+    public void signedInPreviewAndQueryResponsesNeverPopulateSharedPages() throws Exception {
+        withConfig(
+                true,
+                cache -> {
+                    var site = publicPageCache(cache);
+                    try {
+                        var interceptor =
+                                new BlogStaticResourceInterceptor(
+                                        () -> site, cache::cachedPublicVisibility);
+                        var signedIn = templateRequest("/");
+                        var tokens = mock(TokenService.class);
+                        when(tokens.getAdminTokenVO(any())).thenReturn(new AdminFullTokenVO());
+                        var preview =
+                                templateRequest(
+                                        "/",
+                                        Cookie.saxToCookie(
+                                                "template="
+                                                        + Constants.TEMPLATE_BASE_PATH
+                                                        + "template-www"));
+                        var search =
+                                templateRequest(
+                                        "/search.html", null, new HashMap<>(), null, "key=preview");
+                        for (HttpRequest request : List.of(signedIn, preview, search)) {
+                            assertTrue(
+                                    interceptor.doInterceptor(request, mock(HttpResponse.class)));
+                            String html =
+                                    renderIndex(
+                                            request,
+                                            cache,
+                                            request == signedIn ? tokens : null,
+                                            site);
+                            assertTrue(html.contains("Template Preview"));
+                            assertFalse(site.loadCacheFile(request).exists());
+                            assertTrue(site.publishedPages().isEmpty());
+                        }
+                    } finally {
+                        site.stop();
+                    }
                 });
     }
 

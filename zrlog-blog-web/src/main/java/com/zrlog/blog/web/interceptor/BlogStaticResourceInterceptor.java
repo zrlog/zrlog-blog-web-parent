@@ -1,6 +1,8 @@
 package com.zrlog.blog.web.interceptor;
 
 import com.hibegin.common.util.FileUtils;
+import com.hibegin.common.util.LoggerUtil;
+import com.hibegin.http.io.LengthByteArrayInputStream;
 import com.hibegin.http.server.api.HandleAbleInterceptor;
 import com.hibegin.http.server.api.HttpRequest;
 import com.hibegin.http.server.api.HttpResponse;
@@ -16,12 +18,24 @@ import com.zrlog.util.ZrLogUtil;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /** 静态文件读取优先级 1. /static 2. classpath:/ 3. /cache */
 public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
 
+    private static final Logger LOGGER = LoggerUtil.getLogger(BlogStaticResourceInterceptor.class);
+    private static final Set<String> STATIC_OUTPUTS =
+            Set.of(
+                    "/version.txt",
+                    "/admin-version.txt",
+                    "/favicon.ico",
+                    "/robots.txt",
+                    "/_redirects");
     public static final String CACHED_ARTICLE =
             BlogStaticResourceInterceptor.class.getName() + ".cachedArticle";
 
@@ -67,31 +81,39 @@ public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
                 throw new UnknownException(ex);
             }
         }
-        if (request.getUri().startsWith("/api/admin/")) return true;
-        BlogPageStaticSitePlugin staticSitePlugin = staticSite.get();
-        boolean readable;
-        try {
-            if (visibility == null) {
-                readable = staticSitePlugin != null && staticSitePlugin.canServeCache();
-            } else {
-                String revision = visibility.get();
-                readable = staticSitePlugin != null && staticSitePlugin.canServeCache(revision);
-            }
-        } catch (RuntimeException unavailable) {
-            response.renderCode(503);
+        String uri = request.getUri();
+        if (uri.equals("/api") || uri.startsWith("/api/")) return true;
+        // Staged pages, rollback copies and pending writes are never public resources.
+        if (uri.contains("/.") || uri.indexOf('\\') >= 0 || uri.endsWith(".tmp")) return true;
+        BlogPageStaticSitePlugin plugin = staticSite.get();
+        if (plugin == null) return true;
+        if (!uri.equals("/") && !uri.endsWith(".html")) {
+            // Delivery probes and copied assets are independent of the article snapshot.
+            if (!STATIC_OUTPUTS.contains(uri)
+                    && !uri.startsWith("/assets/")
+                    && !uri.startsWith(Constants.TEMPLATE_BASE_PATH)) return true;
+            File file = plugin.loadCacheFile(request);
+            if (!file.isFile() || file.getName().toLowerCase(Locale.ROOT).endsWith(".html"))
+                return true;
+            response.writeFile(file);
             return false;
         }
-        if (readable) {
-            File cacheFile = staticSitePlugin.loadCacheFile(request);
-            if (cacheFile.isFile() && cacheFile.exists()) {
-                if (isArticlePath(request)) {
-                    request.getAttr().put(CACHED_ARTICLE, true);
-                }
-                response.writeFile(cacheFile);
-                return false;
-            }
+        byte[] page;
+        try {
+            if (plugin.isDisabled()) return true;
+            page =
+                    visibility == null
+                            ? plugin.readPublicPage(request)
+                            : plugin.readPublicPage(request, visibility);
+        } catch (RuntimeException unavailable) {
+            LOGGER.log(Level.WARNING, "Public page cache unavailable", unavailable);
+            return true;
         }
-        return true;
+        if (page == null) return true;
+        if (isArticlePath(request)) request.getAttr().put(CACHED_ARTICLE, true);
+        response.setContentType("text/html;charset=UTF-8");
+        response.write(new LengthByteArrayInputStream(page), 200);
+        return false;
     }
 
     private static boolean isArticlePath(HttpRequest request) {

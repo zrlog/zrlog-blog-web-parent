@@ -78,7 +78,7 @@ public class BlogWebSetup
                         r ->
                                 new BlogStaticResourceInterceptor(
                                         () -> zrLogConfig.getPlugin(BlogPageStaticSitePlugin.class),
-                                        () -> r.get(CacheService.class).ensurePublicVisibility()))
+                                        () -> r.get(CacheService.class).cachedPublicVisibility()))
                 .interceptor(
                         BlogPluginInterceptor.class,
                         r ->

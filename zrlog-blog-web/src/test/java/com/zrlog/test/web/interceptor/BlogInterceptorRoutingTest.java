@@ -34,6 +34,7 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -285,7 +286,7 @@ public class BlogInterceptorRoutingTest {
         File cacheFile = temporaryFolder.newFile("withdrawn.html");
         Files.writeString(cacheFile.toPath(), "<html>withdrawn</html>");
         BlogPageStaticSitePlugin plugin = mock(BlogPageStaticSitePlugin.class);
-        when(plugin.canServeCache()).thenReturn(false);
+        when(plugin.readPublicPage(any())).thenReturn(null);
         when(plugin.loadCacheFile(any())).thenReturn(cacheFile);
         withStaticSiteConfig(
                 plugin,
@@ -314,8 +315,14 @@ public class BlogInterceptorRoutingTest {
     }
 
     @Test
-    public void databaseOutageDoesNotReturnUnverifiedContent() {
+    public void unavailableVisibilityFallsThroughWithoutServingUnverifiedContentOrForcing503() {
         var plugin = mock(BlogPageStaticSitePlugin.class);
+        when(plugin.readPublicPage(any(), any()))
+                .thenAnswer(
+                        invocation ->
+                                invocation
+                                        .<java.util.function.Supplier<String>>getArgument(1)
+                                        .get());
         var interceptor =
                 new BlogStaticResourceInterceptor(
                         () -> plugin,
@@ -325,30 +332,104 @@ public class BlogInterceptorRoutingTest {
         for (String uri : new String[] {"/cached.html", "/api/cache", "/"}) {
             var captured = new CapturedResponse();
             assertTrue(interceptor.isHandleAble(request(uri)));
-            assertFalse(interceptor.doInterceptor(request(uri), captured.response()));
-            assertEquals(Integer.valueOf(503), captured.code);
+            assertTrue(interceptor.doInterceptor(request(uri), captured.response()));
+            assertNull(captured.code);
+            assertNull(captured.writtenStream);
             assertNull(captured.writtenFile);
         }
     }
 
     @Test
-    public void earlierStaticRenderFallsThroughOnASecondInstance() {
+    public void earlierStaticRenderFallsThroughOnASecondInstance() throws Exception {
         var plugin = mock(BlogPageStaticSitePlugin.class);
-        when(plugin.canServeCache("before")).thenReturn(true);
+        byte[] earlier = "<html>before</html>".getBytes(StandardCharsets.UTF_8);
+        when(plugin.readPublicPage(any(), any()))
+                .thenAnswer(
+                        invocation ->
+                                "before"
+                                                .equals(
+                                                        invocation
+                                                                .<java.util.function.Supplier<
+                                                                                String>>
+                                                                        getArgument(1)
+                                                                .get())
+                                        ? earlier
+                                        : null);
+        var cached = request("/cached.html", null, pageServerConfig());
+        var initial = new CapturedResponse();
+        assertFalse(
+                new BlogStaticResourceInterceptor(() -> plugin, () -> "before")
+                        .doInterceptor(cached, initial.response()));
+        assertArrayEquals(earlier, initial.writtenStream.readAllBytes());
         var interceptor = new BlogStaticResourceInterceptor(() -> plugin, () -> "after");
+        var withdrawn = new CapturedResponse();
+        assertTrue(interceptor.doInterceptor(request("/cached.html"), withdrawn.response()));
+        assertNull(withdrawn.writtenStream);
+        assertNull(withdrawn.writtenFile);
+    }
+
+    @Test
+    public void disabledGenerationAndApiRequestsDoNotCheckVisibility() {
+        var plugin = mock(BlogPageStaticSitePlugin.class);
+        when(plugin.isDisabled()).thenReturn(true);
+        for (BlogPageStaticSitePlugin site : new BlogPageStaticSitePlugin[] {null, plugin}) {
+            var interceptor =
+                    new BlogStaticResourceInterceptor(
+                            () -> site,
+                            () -> {
+                                throw new AssertionError("unexpected article lookup");
+                            });
+            for (String uri : new String[] {"/", "/cached.html", "/api/cache", "/api/admin/info"}) {
+                assertTrue(
+                        interceptor.doInterceptor(request(uri), new CapturedResponse().response()));
+            }
+        }
+    }
+
+    @Test
+    public void serveDeliveryMarkersAndAssetsOnlyFromPublicCachePaths() throws Exception {
+        var plugin = mock(BlogPageStaticSitePlugin.class);
+        var interceptor =
+                new BlogStaticResourceInterceptor(
+                        () -> plugin,
+                        () -> {
+                            throw new AssertionError("unexpected article lookup");
+                        });
+        for (String uri :
+                new String[] {
+                    "/version.txt",
+                    "/admin-version.txt",
+                    "/assets/fixture.css",
+                    "/include/templates/site/fixture.svg"
+                }) {
+            File file = temporaryFolder.newFile(uri.substring(uri.lastIndexOf('/') + 1));
+            when(plugin.loadCacheFile(any())).thenReturn(file);
+            var response = new CapturedResponse();
+            assertFalse(interceptor.doInterceptor(request(uri), response.response()));
+            assertEquals(file, response.writtenFile);
+        }
+        for (String uri :
+                new String[] {
+                    "/.render-123/previous-1",
+                    "/assets/.page-1.tmp",
+                    "/api/cache",
+                    "/private-copy.txt"
+                }) {
+            var response = new CapturedResponse();
+            assertTrue(interceptor.doInterceptor(request(uri), response.response()));
+            assertNull(response.writtenFile);
+        }
+        when(plugin.loadCacheFile(any())).thenReturn(temporaryFolder.newFile("cached.HTML"));
         assertTrue(
                 interceptor.doInterceptor(
-                        request("/cached.html"), new CapturedResponse().response()));
-        org.mockito.Mockito.verify(plugin).canServeCache("after");
+                        request("/assets/cached.HTML"), new CapturedResponse().response()));
     }
 
     @Test
     public void shouldRenderStaticSiteCacheFileAndStopInterceptorChain() throws Exception {
-        File cacheFile = temporaryFolder.newFile("hello-world.html");
-        Files.writeString(cacheFile.toPath(), "<html>Hello</html>");
+        byte[] page = "<html>已公开</html>".getBytes(StandardCharsets.UTF_8);
         BlogPageStaticSitePlugin staticSitePlugin = mock(BlogPageStaticSitePlugin.class);
-        when(staticSitePlugin.canServeCache()).thenReturn(true);
-        when(staticSitePlugin.loadCacheFile(any())).thenReturn(cacheFile);
+        when(staticSitePlugin.readPublicPage(any())).thenReturn(page);
         CapturedResponse capturedResponse = new CapturedResponse();
 
         HttpRequest cached = request("/hello-world.html", "Mozilla/5.0", pageServerConfig());
@@ -365,7 +446,12 @@ public class BlogInterceptorRoutingTest {
                                     .doInterceptor(cached, capturedResponse.response());
 
                     assertFalse(continueChain);
-                    assertEquals(cacheFile, capturedResponse.writtenFile);
+                    assertNull(capturedResponse.writtenFile);
+                    assertEquals(
+                            "text/html;charset=UTF-8",
+                            capturedResponse.addedHeaders.get("Content-Type"));
+                    assertEquals(Integer.valueOf(200), capturedResponse.writeCode);
+                    assertArrayEquals(page, capturedResponse.writtenStream.readAllBytes());
                     assertEquals(
                             true,
                             cached.getAttr().get(BlogStaticResourceInterceptor.CACHED_ARTICLE));
@@ -374,14 +460,14 @@ public class BlogInterceptorRoutingTest {
 
     @Test
     public void shouldExcludeCachedListPagesFromArticleStatistics() throws Exception {
-        File cacheFile = temporaryFolder.newFile("list.html");
         BlogPageStaticSitePlugin plugin = mock(BlogPageStaticSitePlugin.class);
-        when(plugin.canServeCache()).thenReturn(true);
-        when(plugin.loadCacheFile(any())).thenReturn(cacheFile);
+        when(plugin.readPublicPage(any())).thenReturn("list".getBytes(StandardCharsets.UTF_8));
         BlogStaticResourceInterceptor interceptor = new BlogStaticResourceInterceptor(() -> plugin);
         ServerConfig server = pageServerConfig();
         for (String uri :
-                new String[] {"/index.html", "/all-2.html", "/sort/java.html", "/tag/blog.html"}) {
+                new String[] {
+                    "/", "/index.html", "/all-2.html", "/sort/java.html", "/tag/blog.html"
+                }) {
             HttpRequest page = request(uri, "Mozilla/5.0", server);
             assertFalse(interceptor.doInterceptor(page, new CapturedResponse().response()));
             assertNull(page.getAttr().get(BlogStaticResourceInterceptor.CACHED_ARTICLE));
@@ -744,6 +830,10 @@ public class BlogInterceptorRoutingTest {
                             (proxy, method, args) -> {
                                 if ("addHeader".equals(method.getName())) {
                                     addedHeaders.put(args[0].toString(), args[1].toString());
+                                    return null;
+                                }
+                                if ("setContentType".equals(method.getName())) {
+                                    addedHeaders.put("Content-Type", args[0].toString());
                                     return null;
                                 }
                                 if ("writeFile".equals(method.getName())) {
