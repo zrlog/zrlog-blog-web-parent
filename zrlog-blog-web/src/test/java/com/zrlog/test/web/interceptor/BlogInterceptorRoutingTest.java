@@ -298,6 +298,22 @@ public class BlogInterceptorRoutingTest {
     }
 
     @Test
+    public void versionProbeReachesApiBeforeInstallationWithoutReadingStaticContent()
+            throws Exception {
+        var probe = request("/api/public/version");
+        var resources = new BlogStaticResourceInterceptor(() -> null);
+        assertFalse(resources.isHandleAble(probe));
+        assertTrue(resources.isHandleAble(request("/api/public/versioned")));
+        assertTrue(resources.isHandleAble(request("/api/public/blogResource")));
+
+        var api = new BlogApiInterceptor(() -> false);
+        assertTrue(api.isHandleAble(probe));
+        assertThrows(
+                MissingInstallException.class,
+                () -> api.doInterceptor(probe, new CapturedResponse().response()));
+    }
+
+    @Test
     public void databaseOutageDoesNotReturnUnverifiedContent() {
         var plugin = mock(BlogPageStaticSitePlugin.class);
         var interceptor =
@@ -308,6 +324,7 @@ public class BlogInterceptorRoutingTest {
                         });
         for (String uri : new String[] {"/cached.html", "/api/cache", "/"}) {
             var captured = new CapturedResponse();
+            assertTrue(interceptor.isHandleAble(request(uri)));
             assertFalse(interceptor.doInterceptor(request(uri), captured.response()));
             assertEquals(Integer.valueOf(503), captured.code);
             assertNull(captured.writtenFile);
