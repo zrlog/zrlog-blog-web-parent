@@ -8,6 +8,7 @@ import com.hibegin.http.server.util.MimeTypeUtil;
 import com.hibegin.http.server.util.PathUtil;
 import com.zrlog.blog.web.plugin.BlogPageStaticSitePlugin;
 import com.zrlog.business.template.util.BlogResourceUtils;
+import com.zrlog.common.Constants;
 import com.zrlog.common.exception.UnknownException;
 import com.zrlog.plugin.BaseStaticSitePlugin;
 import com.zrlog.util.StaticFileCacheUtils;
@@ -114,6 +115,10 @@ public class BlogStaticResourceInterceptor implements HandleAbleInterceptor {
      */
     @Override
     public boolean isHandleAble(HttpRequest request) {
+        // The liveness probe must reach the API even before the database is configured.
+        if (Constants.API_PUBLIC_VERSION.equals(request.getUri())) {
+            return false;
+        }
         // The exported error document is not a successful cached page.
         if (request.getUri().equals("/error/404.html")) {
             return false;
