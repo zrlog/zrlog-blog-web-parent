@@ -3,12 +3,14 @@ package com.zrlog.blog.web.template;
 import com.hibegin.common.util.EnvKit;
 import com.hibegin.common.util.LoggerUtil;
 import com.hibegin.common.util.StringUtils;
+import com.hibegin.http.HttpMethod;
 import com.hibegin.http.server.api.HttpRequest;
 import com.hibegin.http.server.config.ResponseConfig;
 import com.hibegin.http.server.util.PathUtil;
 import com.hibegin.template.TemplateRender;
 import com.zrlog.blog.freemarker.template.FreemarkerZrLogTemplate;
 import com.zrlog.blog.hexo.template.HexoTemplate;
+import com.zrlog.blog.web.plugin.BlogPageStaticSitePlugin;
 import com.zrlog.blog.web.plugin.TemplateDownloadPlugin;
 import com.zrlog.blog.web.template.vo.BasePageInfo;
 import com.zrlog.blog.web.template.vo.NotFindPageVO;
@@ -110,7 +112,7 @@ public class ZrLogTemplateRender implements TemplateRender {
         if (!staticHtml) {
             return false;
         }
-        return targetUri.endsWith(".html");
+        return targetUri.equals("/") || targetUri.endsWith(".html");
     }
 
     private static ZrLogTemplate setupTemplate(BasePageInfo pageInfo) throws Exception {
@@ -156,6 +158,15 @@ public class ZrLogTemplateRender implements TemplateRender {
 
     public boolean isNotFound() {
         return pageInfo instanceof NotFindPageVO;
+    }
+
+    private boolean canPopulatePublicCache(AdminTokenVO admin) {
+        if (admin != null
+                || request.getMethod() != HttpMethod.GET
+                || StringUtils.isNotEmpty(request.getQueryStr())) return false;
+        var cookies = request.getCookies();
+        return cookies == null
+                || Arrays.stream(cookies).noneMatch(cookie -> "template".equals(cookie.getName()));
     }
 
     public boolean existsByTemplateName(String templateName) {
@@ -214,7 +225,12 @@ public class ZrLogTemplateRender implements TemplateRender {
                         Boolean.TRUE.equals(pageInfo.getWebs().getGenerator_html_status()))) {
             return realHtmlStr;
         }
-        // save to cache
+        if (staticSite instanceof BlogPageStaticSitePlugin) {
+            if (canPopulatePublicCache(adminTokenVO)) {
+                ((BlogPageStaticSitePlugin) staticSite).cachePublicPage(request, realHtmlStr);
+            }
+            return realHtmlStr;
+        }
         try (BodySaveResponse bodySaveResponse =
                 new BodySaveResponse(request, responseConfig, false, staticSite)) {
             bodySaveResponse.renderHtmlStr(realHtmlStr);
