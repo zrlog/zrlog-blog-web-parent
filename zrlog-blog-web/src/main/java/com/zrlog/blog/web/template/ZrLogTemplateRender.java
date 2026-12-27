@@ -14,6 +14,7 @@ import com.zrlog.blog.web.template.vo.BasePageInfo;
 import com.zrlog.blog.web.template.vo.NotFindPageVO;
 import com.zrlog.business.plugin.BodySaveResponse;
 import com.zrlog.business.plugin.PluginCorePlugin;
+import com.zrlog.business.plugin.StaticRenderContext;
 import com.zrlog.business.plugin.StaticSitePlugin;
 import com.zrlog.business.service.TemplateInfoHelper;
 import com.zrlog.business.template.HtmlTemplateProcessor;
@@ -63,12 +64,12 @@ public class ZrLogTemplateRender implements TemplateRender {
         this.request = request;
         this.pageInfo =
                 TemplateRenderUtils.fullTemplateInfo(request, cacheService, templateDownload);
-        this.zrLogTemplate = setupTemplate(pageInfo);
+        this.zrLogTemplate = setupTemplate(pageInfo, StaticRenderContext.from(request));
     }
 
     // Render only the template. No plugin dispatch, traffic counters or static page writer.
     public static String preview(BasePageInfo page) throws Exception {
-        return setupTemplate(page)
+        return setupTemplate(page, null)
                 .render(
                         page instanceof com.zrlog.blog.web.template.vo.ArticleListPageVO
                                 ? "index"
@@ -113,7 +114,8 @@ public class ZrLogTemplateRender implements TemplateRender {
         return targetUri.endsWith(".html");
     }
 
-    private static ZrLogTemplate setupTemplate(BasePageInfo pageInfo) throws Exception {
+    private static ZrLogTemplate setupTemplate(BasePageInfo pageInfo, StaticRenderContext batch)
+            throws Exception {
         TemplateVO templateVO = TemplateInfoHelper.loadTemplateVO(pageInfo.getTemplate());
         if (Objects.isNull(templateVO)) {
             throw new RuntimeException("missing template -> " + pageInfo.getTemplate());
@@ -138,7 +140,7 @@ public class ZrLogTemplateRender implements TemplateRender {
         if (templateVO.getTemplateType() == TemplateType.NODE_JS) {
             template = new HexoTemplate(templateVO);
         } else if (templateVO.getTemplateType() == TemplateType.STANDARD) {
-            template = new FreemarkerZrLogTemplate();
+            template = new FreemarkerZrLogTemplate(batch);
         } else {
             throw new NotImplementException();
         }

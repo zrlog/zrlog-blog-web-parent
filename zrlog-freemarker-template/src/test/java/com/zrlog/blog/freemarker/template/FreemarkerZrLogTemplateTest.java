@@ -3,6 +3,7 @@ package com.zrlog.blog.freemarker.template;
 import static org.junit.Assert.assertEquals;
 
 import com.zrlog.blog.web.template.vo.BasePageInfo;
+import com.zrlog.business.plugin.StaticRenderContext;
 import java.nio.file.Files;
 import org.junit.Rule;
 import org.junit.Test;
@@ -15,6 +16,33 @@ public class FreemarkerZrLogTemplateTest {
         var page = new BasePageInfo();
         page.setTitle(title);
         return page;
+    }
+
+    @Test
+    public void exportSharesCompiledIncludesOnlyInsideItsThemeAndBatch() throws Exception {
+        var first = folder.newFolder();
+        var second = folder.newFolder();
+        Files.writeString(first.toPath().resolve("detail.ftl"), "<#include 'header.ftl'>");
+        Files.writeString(second.toPath().resolve("detail.ftl"), "other ${title}");
+        var include = first.toPath().resolve("header.ftl");
+        Files.writeString(include, "old ${title}");
+        var batch = new StaticRenderContext();
+        var page = new FreemarkerZrLogTemplate(batch);
+        page.init(first);
+        assertEquals("old A", page.render("detail", model("A")));
+        Files.writeString(include, "updated ${title}");
+        var other = new FreemarkerZrLogTemplate(batch);
+        other.init(second);
+        assertEquals("other B", other.render("detail", model("B")));
+        var same = new FreemarkerZrLogTemplate(batch);
+        same.init(first);
+        assertEquals("old C", same.render("detail", model("C")));
+        var preview = new FreemarkerZrLogTemplate();
+        preview.init(first);
+        assertEquals("updated D", preview.render("detail", model("D")));
+        var next = new FreemarkerZrLogTemplate(new StaticRenderContext());
+        next.init(first);
+        assertEquals("updated E", next.render("detail", model("E")));
     }
 
     @Test
